@@ -208,11 +208,20 @@ Some outputs are toolchains, a rust toolchain in fenix is structured like this:
   file | path to the rust toolchain file, usually either `./rust-toolchain` or `./rust-toolchain.toml`, conflicts with `dir`
   dir | path to the directory that has `rust-toolchain` or `rust-toolchain.toml`, conflicts with `file`
   sha256 | sha256 of the manifest, required in pure evaluation mode, set to `lib.fakeSha256` to get the actual sha256 from the error message
+  fetchAtEval | with `sha256`, download the manifest during evaluation instead of in a build that evaluation waits for, so evaluation never waits on a build (for when it may not, such as with `allow-import-from-derivation = false`); defaults to `false`
 
   ```nix
   fromToolchainFile {
     file = ./rust-toolchain.toml;
     sha256 = lib.fakeSha256;
+  }
+  ```
+
+  ```nix
+  fromToolchainFile {
+    file = ./rust-toolchain.toml;
+    sha256 = lib.fakeSha256;
+    fetchAtEval = true;
   }
   ```
 
@@ -536,6 +545,8 @@ x86_64-linux | x86_64-unknown-linux-gnu
 <details>
   <summary>pinning to a specific version of rust without using IFD</summary>
 
+  From a manifest file, here a flake input pinned by `flake.lock`:
+
   ```nix
   {
     inputs = {
@@ -553,6 +564,36 @@ x86_64-linux | x86_64-unknown-linux-gnu
     outputs = { self, fenix, nixpkgs, rust-manifest }: {
       packages.x86_64-linux.default =
         (fenix.packages.x86_64-linux.fromManifestFile rust-manifest).minimalToolchain;
+    };
+  }
+  ```
+
+  From a toolchain file, pinned by the manifest's `sha256`, with `fetchAtEval` so
+  the manifest is downloaded during evaluation:
+
+  ```toml
+  # rust-toolchain.toml
+  [toolchain]
+  channel = "1.90.0"
+  components = [ "rust-src", "rust-analyzer" ]
+  ```
+
+  ```nix
+  {
+    inputs = {
+      fenix = {
+        url = "github:nix-community/fenix";
+        inputs.nixpkgs.follows = "nixpkgs";
+      };
+      nixpkgs.url = "nixpkgs/nixos-unstable";
+    };
+
+    outputs = { self, fenix, nixpkgs }: {
+      packages.x86_64-linux.default = fenix.packages.x86_64-linux.fromToolchainFile {
+        file = ./rust-toolchain.toml;
+        sha256 = "sha256-SJwZ8g0zF2WrKDVmHrVG3pD2RGoQeo24MEXnNx5FyuI=";
+        fetchAtEval = true;
+      };
     };
   }
   ```

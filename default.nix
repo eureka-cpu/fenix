@@ -67,7 +67,10 @@ let
   fromManifestFile' = target: name: file:
     fromManifest' target name (importTOML file);
 
-  toolchainOf' = target:
+  # `fetchAtEval` (only fromToolchainFile offers it): with a hash, the
+  # evaluator downloads the manifest itself instead of a build that
+  # evaluation would wait for.
+  toolchainOf' = target: fetchAtEval:
     { root ? "https://static.rust-lang.org/dist"
     , channel ? "nightly"
     , date ? null
@@ -78,14 +81,16 @@ let
     in
     fromManifestFile' target "-${channel}" (if (sha256 == null) then
       builtins.fetchurl url
+    else if fetchAtEval then
+      builtins.fetchurl { inherit url sha256; }
     else
       pkgs.fetchurl { inherit url sha256; });
 
-  fromToolchainName' = target: name: sha256:
+  fromToolchainName' = target: fetchAtEval: name: sha256:
     mapNullable
       (matches:
         let target' = elemAt matches 5; in
-        toolchainOf' (if target' == null then target else target') {
+        toolchainOf' (if target' == null then target else target') fetchAtEval {
           inherit sha256;
           channel = elemAt matches 0;
           date = elemAt matches 3;
@@ -95,7 +100,7 @@ let
         name);
 
   fromToolchainFile' = target:
-    { file ? null, dir ? null, sha256 ? null }:
+    { file ? null, dir ? null, sha256 ? null, fetchAtEval ? false }:
     let
       text = readFile (if file == null && dir != null then
         findFirst pathIsRegularFile
@@ -105,14 +110,14 @@ let
         file
       else
         throw "One and only one of `file` and `dir` should be specified");
-      toolchain = fromToolchainName' target text sha256;
+      toolchain = fromToolchainName' target fetchAtEval text sha256;
     in
     if toolchain == null then
       let t = (fromTOML text).toolchain; in
       if t ? path then
         throw "fenix doesn't support toolchain.path"
       else
-        let toolchain = fromToolchainName' target t.channel sha256; in
+        let toolchain = fromToolchainName' target fetchAtEval t.channel sha256; in
         combine' "rust-${t.channel}" (attrVals
           (filter (component: toolchain ? ${component}) (unique
             (toolchain.manifest.profiles.${t.profile or "default"}
@@ -138,11 +143,11 @@ nightlyToolchains.${v} // rec {
 
   fromManifestFile = fromManifestFile' v "";
 
-  toolchainOf = toolchainOf' v;
+  toolchainOf = toolchainOf' v false;
 
   fromToolchainFile = fromToolchainFile' v;
 
-  fromToolchainName = { name, sha256 ? "" }: fromToolchainName' v name sha256;
+  fromToolchainName = { name, sha256 ? "" }: fromToolchainName' v false name sha256;
 
   stable = fromManifest' v "-stable" (importJSON ./data/stable.json);
 
@@ -161,9 +166,9 @@ nightlyToolchains.${v} // rec {
         v // {
           fromManifest = fromManifest' target "";
           fromManifestFile = fromManifestFile' target "";
-          toolchainOf = toolchainOf' target;
+          toolchainOf = toolchainOf' target false;
           fromToolchainFile = fromToolchainFile' target;
-          fromToolchainName = { name, sha256 ? "" }: fromToolchainName' target name sha256;
+          fromToolchainName = { name, sha256 ? "" }: fromToolchainName' target false name sha256;
         })
       collectedTargets;
 
